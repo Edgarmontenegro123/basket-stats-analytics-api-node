@@ -3,8 +3,11 @@ import {Request, Response as ExpressResponse} from 'express'
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || ''
 const API_URL = 'https://openrouter.ai/api/v1/chat/completions'
 
-const PRIMARY_MODEL = 'google/gemma-4-31b-it:free'
-const FALLBACK_MODEL = 'inclusionai/ling-3.2-flash:free'
+const MODELS = (process.env.OPENROUTER_MODELS || 'openrouter/free,google/gemma-4-31b-it:free')
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean)
+
 const TIMEOUT_MS = 10000
 
 const fetchWithTimeout = async(url: string, options: RequestInit, timeoutMs: number): Promise<Response> => {
@@ -25,6 +28,16 @@ const fetchWithTimeout = async(url: string, options: RequestInit, timeoutMs: num
 }
 
 const executeModelCall = async(model: string, messages: any[], tools: any[], tool_choice: string, req: Request): Promise<Response> => {
+    const payload: Record<string, any> = {
+        model,
+        messages
+    }
+
+    if (Array.isArray(tools) && tools.length > 0) {
+        payload.tools = tools
+        payload.tool_choice = tool_choice || 'auto'
+    }
+
     return fetchWithTimeout(API_URL, {
         method: 'POST',
         headers: {
@@ -33,12 +46,7 @@ const executeModelCall = async(model: string, messages: any[], tools: any[], too
             'HTTP-Referer': req.headers['referer'] || 'https://basket-stats.local',
             'X-Title': 'Basket Stats AI'
         },
-        body: JSON.stringify({
-            model,
-            messages,
-            tools,
-            tool_choice: tool_choice || 'auto'
-        })
+        body: JSON.stringify(payload)
     }, TIMEOUT_MS)
 }
 
@@ -55,51 +63,31 @@ export const handleOpenRouterProxy = async(req: Request, res: ExpressResponse): 
         return
     }
 
-    let primaryFailed = false
-    let primaryErrorMessage = ''
+    let lastStatus = 500
+    let lastError = 'No AI models configured'
 
-    // 1. Intentamos con el modelo principal
-    try {
-        const response = await executeModelCall(PRIMARY_MODEL, messages, tools, tool_choice, req)
-
-        if (response.ok) {
-            const data = await response.json()
-            res.status(200).json(data)
-            return // Si sale bien, cortamos aquí
-        }
-
-        // Si no arrojó error de red, pero OpenRouter nos devolvió un 4xx/5xx
-        const errorData = await response.text()
-        primaryErrorMessage = `Status ${response.status}: ${errorData}`
-        primaryFailed = true
-        console.warn(`[Observability] Primary model (${PRIMARY_MODEL}) failed HTTP validation: ${primaryErrorMessage}`)
-    } catch (error: any) {
-        // Si falló por Timeout o red caída
-        primaryErrorMessage = error.message
-        primaryFailed = true
-        console.warn(`[Observability] Primary model (${PRIMARY_MODEL}) network or timeout error: ${primaryErrorMessage}`)
-    }
-
-    // 2. Si llegamos acá y primaryFailed es true, activamos el Fallback sin usar 'throw'
-    if (primaryFailed) {
-        console.warn(`[Fallback Activated] Attempting fallback model (${FALLBACK_MODEL}) due to: ${primaryErrorMessage}`)
-
+    for (const model of MODELS) {
         try {
-            const fallbackResponse = await executeModelCall(FALLBACK_MODEL, messages, tools, tool_choice, req)
+            const response = await executeModelCall(model, messages, tools, tool_choice, req)
 
-            if (!fallbackResponse.ok) {
-                const fallbackErrorData = await fallbackResponse.text()
-                console.error(`[Observability] Fallback model (${FALLBACK_MODEL}) also failed with status ${fallbackResponse.status}: ${fallbackErrorData}`)
-                res.status(fallbackResponse.status).json({error: 'Both primary and fallback models failed'})
+            if (response.ok) {
+                const data = await response.json()
+                console.log(`[Observability] Request resolved by model (${model}).`)
+                res.status(200).json(data)
                 return
             }
 
-            const fallbackData = await fallbackResponse.json()
-            console.log(`[Observability] Fallback model (${FALLBACK_MODEL}) resolved the request successfully.`)
-            res.status(200).json(fallbackData)
-        } catch (fallbackError: any) {
-            console.error(`[Observability] Critical failure in both models: ${fallbackError.message}`)
-            res.status(500).json({error: 'Internal server error communicating with AI providers'})
+            const errorData = await response.text()
+            lastStatus = response.status
+            lastError = `Status ${response.status}: ${errorData}`
+            console.warn(`[Observability] Model (${model}) failed: ${lastError}`)
+        } catch (error: any) {
+            lastStatus = 504
+            lastError = error.message
+            console.warn(`[Observability] Model (${model}) network or timeout error: ${lastError}`)
         }
     }
+
+    console.error(`[Observability] All configured models failed. Last error: ${lastError}`)
+    res.status(lastStatus).json({error: 'All AI models failed to respond'})
 }
