@@ -20,8 +20,17 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
           script: |
+            set -e
             cd ~/basket-stats-analytics-api-node
             git fetch origin main
             git reset --hard origin/main
+            cd ~
             docker compose build analytics-api
             docker compose up -d --force-recreate --no-deps analytics-api
+            sleep 8
+            STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://147.15.10.181.nip.io/analytics/ai/chat -H 'Content-Type: application/json' -d '{"messages":[]}')
+            echo "Post-deploy check HTTP Status: $STATUS"
+            if [ "$STATUS" != "401" ]; then
+              echo "Deploy verification failed! Expected 401, got $STATUS"
+              exit 1
+            fi
