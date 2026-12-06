@@ -27,7 +27,6 @@ jobs:
             cd ~
             docker compose build analytics-api
             docker compose up -d --force-recreate --no-deps analytics-api
-            sleep 8
 
             RUNNING=$(docker inspect -f '{{.State.Running}}' analytics-api 2>/dev/null || echo "false")
             if [ "$RUNNING" != "true" ]; then
@@ -36,8 +35,16 @@ jobs:
               exit 1
             fi
 
-            STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://147.15.10.181.nip.io/analytics/ai/chat -H 'Content-Type: application/json' -d '{"messages":[]}')
-            echo "Post-deploy check HTTP Status: $STATUS"
+            STATUS="000"
+            for i in $(seq 1 10); do
+              STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://147.15.10.181.nip.io/analytics/ai/chat -H 'Content-Type: application/json' -d '{"messages":[]}')
+              echo "Attempt $i -> HTTP Status: $STATUS"
+              if [ "$STATUS" != "000" ] && [ "$STATUS" != "502" ] && [ "$STATUS" != "503" ] && [ "$STATUS" != "504" ]; then
+                break
+              fi
+              sleep 2
+            done
+
             if [ "$STATUS" = "000" ] || [ "$STATUS" -ge 500 ]; then
               echo "Deploy verification failed! Unhealthy HTTP status: $STATUS"
               docker compose logs --tail=30 analytics-api
