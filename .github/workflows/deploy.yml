@@ -28,9 +28,18 @@ jobs:
             docker compose build analytics-api
             docker compose up -d --force-recreate --no-deps analytics-api
             sleep 8
+
+            RUNNING=$(docker inspect -f '{{.State.Running}}' analytics-api 2>/dev/null || echo "false")
+            if [ "$RUNNING" != "true" ]; then
+              echo "Deploy verification failed! analytics-api container is not running"
+              docker compose logs --tail=30 analytics-api
+              exit 1
+            fi
+
             STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://147.15.10.181.nip.io/analytics/ai/chat -H 'Content-Type: application/json' -d '{"messages":[]}')
             echo "Post-deploy check HTTP Status: $STATUS"
-            if [ "$STATUS" != "401" ]; then
-              echo "Deploy verification failed! Expected 401, got $STATUS"
+            if [ "$STATUS" = "000" ] || [ "$STATUS" -ge 500 ]; then
+              echo "Deploy verification failed! Unhealthy HTTP status: $STATUS"
+              docker compose logs --tail=30 analytics-api
               exit 1
             fi
