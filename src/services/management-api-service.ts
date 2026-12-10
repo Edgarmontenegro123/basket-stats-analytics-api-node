@@ -1,6 +1,6 @@
 import {GameDetails} from '../models/game-details'
 import jwt from 'jsonwebtoken'
-import {SyncPlayerPayload} from '../models/sync-player'
+import {SyncPlayerPayload, SyncedPlayer} from '../models/sync-player'
 
 export const getGameDetailsById = async (
     gameId: string,
@@ -85,7 +85,7 @@ export const updateGameResult = async (
 
 export const syncPlayersWithManagementApi = async (
     players: SyncPlayerPayload[]
-) => {
+) : Promise<SyncedPlayer []> => {
     const managementApiUrl = process.env.MANAGEMENT_API_URL
 
     if (!managementApiUrl) {

@@ -127,6 +127,11 @@ const extractDateFromPdfOrPath = (filePath: string, text: string): string | null
     return null
 }
 
+const buildCanonicalPlayerName = (firstName: string, lastName: string): string => {
+    const cleanLast = lastName && lastName.toLowerCase() !== 'sin apellido' ? lastName : ''
+    return `${firstName} ${cleanLast}`.trim()
+}
+
 export const processUploadAnalytics = async (
     uploadId: string,
 ) => {
@@ -189,13 +194,26 @@ export const processUploadAnalytics = async (
         }
     })
 
+    let canonicalPlayerStats = parsedPlayerStats
+
     if (playersToSync.length > 0) {
         console.log('Syncing players with Management API...', playersToSync.length)
-        await syncPlayersWithManagementApi(playersToSync)
+        const syncedPlayers = await syncPlayersWithManagementApi(playersToSync)
+
+        if (syncedPlayers.length === parsedPlayerStats.length) {
+            canonicalPlayerStats = parsedPlayerStats.map((stat, index) => {
+                const synced = syncedPlayers[index]
+                const canonicalName = buildCanonicalPlayerName(synced.first_name, synced.last_name)
+                return {
+                    ...stat,
+                    player_name: canonicalName || normalisePlayerName(stat.player_name)
+                }
+            })
+        }
     }
 
     const createdPlayerStats =
-        await createPlayerStats(parsedPlayerStats)
+        await createPlayerStats(canonicalPlayerStats)
 
     const parsedTeamStats =
         parseTeamStatsFromPlayerStats(parsedPlayerStats)
