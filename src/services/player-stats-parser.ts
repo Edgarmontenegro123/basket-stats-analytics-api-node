@@ -78,17 +78,13 @@ export const parsePlayerStatsFromText = (
         const isStarter = parts.includes('*');
         const minutes = parts[minutesIndex];
 
-        const rawPlayerName = parts
+        const playerName = parts
             .slice(1, minutesIndex)
             .join(' ')
             .replace('*', '')
             .replace(/\./g, '')
+            .replace(/\s+/g, ' ')
             .trim();
-
-        const playerName = rawPlayerName.replace(
-            /([a-z])\s([a-z])/g,
-            '$1$2',
-        );
 
         const points = Number(parts[minutesIndex + 1]);
         const rebounds = Number(parts[minutesIndex + 16]);
